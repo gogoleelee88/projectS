@@ -1,0 +1,950 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ProjectS - 지능형 프로젝트 관리 시스템</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { 
+            font-family: 'Inter', sans-serif; 
+            margin: 0; 
+            padding: 0; 
+        }
+        .sidebar-height { height: calc(100vh - 64px); }
+        @keyframes slideUp {
+            from {
+                transform: translateY(30px);
+                opacity: 0;
+            }
+            to {
+                transform: translateY(0);
+                opacity: 1;
+            }
+        }
+        .animate-slide-up {
+            animation: slideUp 0.6s ease-out;
+        }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.js"></script>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+        
+        // API 기본 설정
+        const API_BASE = '/api';
+        
+        // 아이콘 컴포넌트들
+        const Plus = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>;
+        const ArrowLeft = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12,19 5,12 12,5"></polyline></svg>;
+        const Star = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="12,2 15.09,8.26 22,9.27 17,14.14 18.18,21.02 12,17.77 5.82,21.02 7,14.14 2,9.27 8.91,8.26 12,2"></polygon></svg>;
+        const Video = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polygon points="23,7 16,12 23,17 23,7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect></svg>;
+        const Mic = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line><line x1="8" y1="23" x2="16" y2="23"></line></svg>;
+        const MessageSquare = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>;
+
+        const ProjectManagementSystem = () => {
+            const [currentView, setCurrentView] = useState('dashboard');
+            const [projects, setProjects] = useState([]);
+            const [tasks, setTasks] = useState([]);
+            const [meetings, setMeetings] = useState([]);
+            const [selectedDate, setSelectedDate] = useState(new Date(2025, 7, 3));
+            const [currentWidget, setCurrentWidget] = useState(0);
+            const [socket, setSocket] = useState(null);
+            const [newProject, setNewProject] = useState({
+                title: '',
+                category: '피드',
+                isPublic: true,
+                hasAdminAccess: true
+            });
+
+            // WebRTC 상태
+            const [localStream, setLocalStream] = useState(null);
+            const [remoteStream, setRemoteStream] = useState(null);
+            const [peerConnection, setPeerConnection] = useState(null);
+            const [isVideoEnabled, setIsVideoEnabled] = useState(false);
+            const [isAudioEnabled, setIsAudioEnabled] = useState(false);
+            const [isInCall, setIsInCall] = useState(false);
+            const [roomId, setRoomId] = useState('general-meeting');
+
+            // Socket.io 연결
+            useEffect(() => {
+                const newSocket = io('http://localhost:9093');
+                setSocket(newSocket);
+                
+                newSocket.on('connect', () => {
+                    console.log('서버에 연결되었습니다.');
+                });
+                
+                newSocket.on('taskUpdate', (updatedTask) => {
+                    setTasks(prev => prev.map(task => 
+                        task.id === updatedTask.id ? updatedTask : task
+                    ));
+                });
+                
+                newSocket.on('newProject', (newProject) => {
+                    setProjects(prev => [...prev, newProject]);
+                });
+
+                // WebRTC 시그널링 이벤트
+                newSocket.on('offer', handleOffer);
+                newSocket.on('answer', handleAnswer);
+                newSocket.on('ice_candidate', handleIceCandidate);
+                newSocket.on('user_joined_video', handleUserJoinedVideo);
+                newSocket.on('user_left_video', handleUserLeftVideo);
+
+                return () => newSocket.close();
+            }, []);
+
+            // WebRTC 설정
+            const iceServers = {
+                iceServers: [
+                    { urls: 'stun:stun.l.google.com:19302' },
+                    { urls: 'stun:stun1.l.google.com:19302' }
+                ]
+            };
+
+            // WebRTC 함수들
+            const initializeWebRTC = async () => {
+                try {
+                    const stream = await navigator.mediaDevices.getUserMedia({
+                        video: true,
+                        audio: true
+                    });
+                    setLocalStream(stream);
+                    setIsVideoEnabled(true);
+                    setIsAudioEnabled(true);
+
+                    const pc = new RTCPeerConnection(iceServers);
+                    
+                    // 로컬 스트림을 피어 연결에 추가
+                    stream.getTracks().forEach(track => {
+                        pc.addTrack(track, stream);
+                    });
+
+                    // 원격 스트림 처리
+                    pc.ontrack = (event) => {
+                        setRemoteStream(event.streams[0]);
+                    };
+
+                    // ICE candidate 처리
+                    pc.onicecandidate = (event) => {
+                        if (event.candidate && socket) {
+                            socket.emit('ice_candidate', {
+                                candidate: JSON.stringify(event.candidate),
+                                room: roomId,
+                                type: 'ice'
+                            });
+                        }
+                    };
+
+                    setPeerConnection(pc);
+                    return pc;
+                } catch (error) {
+                    console.error('미디어 장치 접근 실패:', error);
+                    alert('카메라와 마이크 접근이 필요합니다.');
+                }
+            };
+
+            const handleOffer = async (data) => {
+                console.log('Offer 수신:', data);
+                if (!peerConnection) return;
+
+                try {
+                    await peerConnection.setRemoteDescription(new RTCSessionDescription({
+                        type: 'offer',
+                        sdp: data.sdp
+                    }));
+
+                    const answer = await peerConnection.createAnswer();
+                    await peerConnection.setLocalDescription(answer);
+
+                    socket.emit('answer', {
+                        targetId: data.senderId,
+                        sdp: answer.sdp,
+                        type: 'answer'
+                    });
+                } catch (error) {
+                    console.error('Offer 처리 실패:', error);
+                }
+            };
+
+            const handleAnswer = async (data) => {
+                console.log('Answer 수신:', data);
+                if (!peerConnection) return;
+
+                try {
+                    await peerConnection.setRemoteDescription(new RTCSessionDescription({
+                        type: 'answer',
+                        sdp: data.sdp
+                    }));
+                } catch (error) {
+                    console.error('Answer 처리 실패:', error);
+                }
+            };
+
+            const handleIceCandidate = async (data) => {
+                console.log('ICE Candidate 수신:', data);
+                if (!peerConnection) return;
+
+                try {
+                    const candidate = JSON.parse(data.candidate);
+                    await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+                } catch (error) {
+                    console.error('ICE Candidate 처리 실패:', error);
+                }
+            };
+
+            const handleUserJoinedVideo = (data) => {
+                console.log('사용자가 화상회의에 참가:', data);
+                // 새 사용자에게 offer 전송
+                if (peerConnection && socket) {
+                    createOffer();
+                }
+            };
+
+            const handleUserLeftVideo = (data) => {
+                console.log('사용자가 화상회의에서 나감:', data);
+                // 원격 스트림 정리
+                setRemoteStream(null);
+            };
+
+            const createOffer = async () => {
+                if (!peerConnection || !socket) return;
+
+                try {
+                    const offer = await peerConnection.createOffer();
+                    await peerConnection.setLocalDescription(offer);
+
+                    socket.emit('offer', {
+                        room: roomId,
+                        sdp: offer.sdp,
+                        type: 'offer'
+                    });
+                } catch (error) {
+                    console.error('Offer 생성 실패:', error);
+                }
+            };
+
+            const startVideoCall = async () => {
+                try {
+                    const pc = await initializeWebRTC();
+                    if (pc && socket) {
+                        socket.emit('join_video_room', roomId);
+                        setIsInCall(true);
+                        
+                        // 잠시 후 offer 생성 (다른 사용자가 있을 경우)
+                        setTimeout(() => {
+                            createOffer();
+                        }, 1000);
+                    }
+                } catch (error) {
+                    console.error('화상통화 시작 실패:', error);
+                }
+            };
+
+            const endVideoCall = () => {
+                if (localStream) {
+                    localStream.getTracks().forEach(track => track.stop());
+                    setLocalStream(null);
+                }
+                
+                if (peerConnection) {
+                    peerConnection.close();
+                    setPeerConnection(null);
+                }
+                
+                if (socket) {
+                    socket.emit('leave_video_room', roomId);
+                }
+                
+                setRemoteStream(null);
+                setIsInCall(false);
+                setIsVideoEnabled(false);
+                setIsAudioEnabled(false);
+            };
+
+            const toggleVideo = () => {
+                if (localStream) {
+                    const videoTrack = localStream.getVideoTracks()[0];
+                    if (videoTrack) {
+                        videoTrack.enabled = !videoTrack.enabled;
+                        setIsVideoEnabled(videoTrack.enabled);
+                    }
+                }
+            };
+
+            const toggleAudio = () => {
+                if (localStream) {
+                    const audioTrack = localStream.getAudioTracks()[0];
+                    if (audioTrack) {
+                        audioTrack.enabled = !audioTrack.enabled;
+                        setIsAudioEnabled(audioTrack.enabled);
+                    }
+                }
+            };
+
+            // API 호출 함수들
+            const fetchProjects = async () => {
+                try {
+                    const response = await fetch(`${API_BASE}/projects`);
+                    const data = await response.json();
+                    setProjects(data);
+                } catch (error) {
+                    console.error('프로젝트 목록 조회 실패:', error);
+                }
+            };
+
+            const fetchTasks = async () => {
+                try {
+                    const response = await fetch(`${API_BASE}/tasks`);
+                    const data = await response.json();
+                    setTasks(data);
+                } catch (error) {
+                    console.error('태스크 목록 조회 실패:', error);
+                }
+            };
+
+            const fetchMeetings = async () => {
+                try {
+                    const response = await fetch(`${API_BASE}/meetings`);
+                    const data = await response.json();
+                    setMeetings(data);
+                } catch (error) {
+                    console.error('회의 목록 조회 실패:', error);
+                }
+            };
+
+            useEffect(() => {
+                fetchProjects();
+                fetchTasks();
+                fetchMeetings();
+            }, []);
+
+            const widgetItems = [
+                {
+                    icon: '🤝',
+                    title: '협업툴에 대한 관심 알아보러 가기 클릭',
+                    url: '#'
+                },
+                {
+                    icon: '💻',
+                    title: '실시간 화상회의 시작하기',
+                    url: '#',
+                    action: () => setCurrentView('meeting')
+                },
+                {
+                    icon: '🤖',
+                    title: 'AI 회의요약 및 업무 분배 시작하기',
+                    url: '#',
+                    action: () => setCurrentView('aiSummary')
+                }
+            ];
+
+            React.useEffect(() => {
+                const interval = setInterval(() => {
+                    setCurrentWidget((prev) => (prev + 1) % widgetItems.length);
+                }, 3000);
+                return () => clearInterval(interval);
+            }, []);
+
+            const handleProjectSubmit = async () => {
+                if (newProject.title.trim()) {
+                    try {
+                        const response = await fetch(`${API_BASE}/projects`, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                            },
+                            body: JSON.stringify({
+                                name: newProject.title,
+                                description: `${newProject.category} 프로젝트`,
+                                status: 'ACTIVE'
+                            }),
+                        });
+                        
+                        if (response.ok) {
+                            const project = await response.json();
+                            setProjects([...projects, project]);
+                            setNewProject({ title: '', category: '피드', isPublic: true, hasAdminAccess: true });
+                            setCurrentView('dashboard');
+                            
+                            // Socket.io로 실시간 업데이트
+                            if (socket) {
+                                socket.emit('projectCreated', project);
+                            }
+                        }
+                    } catch (error) {
+                        console.error('프로젝트 생성 실패:', error);
+                        alert('프로젝트 생성 중 오류가 발생했습니다.');
+                    }
+                }
+            };
+
+            // 메인 대시보드 화면
+            if (currentView === 'dashboard') {
+                return (
+                    <div className="w-full min-h-screen overflow-x-hidden m-0 p-0" style={{background: '#E7DDEA'}}>
+                        {/* 헤더 */}
+                        <header className="fixed top-0 left-0 right-0 h-16 bg-white flex items-center justify-between px-5 z-50 shadow-sm">
+                            <div className="flex items-center gap-5">
+                                <input 
+                                    type="text" 
+                                    className="w-80 h-10 bg-white border border-black rounded-full px-5 shadow-sm text-sm focus:outline-none focus:border-purple-600" 
+                                    placeholder="프로젝트, 업무, 사람 검색..."
+                                />
+                            </div>
+                            <div className="flex items-center gap-4">
+                                <div className="w-6 h-6 bg-black cursor-pointer rounded flex items-center justify-center text-white text-sm hover:bg-gray-700 transition-colors">
+                                    🔔
+                                </div>
+                                <div className="w-6 h-6 bg-black cursor-pointer rounded flex items-center justify-center text-white text-sm hover:bg-gray-700 transition-colors">
+                                    ⚙
+                                </div>
+                            </div>
+                        </header>
+
+                        {/* 사이드바 */}
+                        <aside className="fixed left-0 top-16 w-64 bg-gray-100 flex flex-col border-r border-gray-300 sidebar-height" style={{background: '#F5F3F3'}}>
+                            <div className="p-5 flex items-center gap-3 bg-gray-100 border-b border-gray-300" style={{background: '#F5F3F3'}}>
+                                <div className="w-6 h-6 bg-purple-600 rounded-full flex items-center justify-center text-white text-xs font-semibold">
+                                    P
+                                </div>
+                                <span className="text-sm font-semibold text-black">ProjectS</span>
+                            </div>
+
+                            <button 
+                                className="flex items-center justify-center gap-2 mx-5 my-5 h-11 bg-gray-800 text-gray-100 border-0 rounded-lg text-sm font-semibold cursor-pointer hover:bg-gray-900 transition-all transform hover:-translate-y-0.5"
+                                onClick={() => setCurrentView('create')}
+                            >
+                                ☐ 새 프로젝트
+                            </button>
+
+                            <div className="flex-1 overflow-y-auto px-5">
+                                <div className="mb-8">
+                                    <div 
+                                        className="flex items-center py-2 mb-1 text-sm text-black cursor-pointer transition-all hover:bg-purple-100 hover:px-2 hover:text-purple-600 rounded bg-purple-100 px-2 text-purple-600 font-semibold"
+                                        onClick={() => setCurrentView('dashboard')}
+                                    >
+                                        대시보드
+                                    </div>
+                                    <div className="flex items-center py-2 mb-1 text-sm text-black cursor-pointer transition-all hover:bg-purple-100 hover:px-2 hover:text-purple-600 rounded">
+                                        내 프로젝트
+                                    </div>
+                                    <div 
+                                        className="flex items-center py-2 mb-1 text-sm text-black cursor-pointer transition-all hover:bg-purple-100 hover:px-2 hover:text-purple-600 rounded"
+                                        onClick={() => setCurrentView('meeting')}
+                                    >
+                                        화상회의
+                                    </div>
+                                    <div 
+                                        className="flex items-center py-2 mb-1 text-sm text-black cursor-pointer transition-all hover:bg-purple-100 hover:px-2 hover:text-purple-600 rounded"
+                                        onClick={() => setCurrentView('chat')}
+                                    >
+                                        채팅방
+                                    </div>
+                                    <div 
+                                        className="flex items-center py-2 mb-1 text-sm text-black cursor-pointer transition-all hover:bg-purple-100 hover:px-2 hover:text-purple-600 rounded"
+                                        onClick={() => setCurrentView('aiSummary')}
+                                    >
+                                        AI 회의요약
+                                    </div>
+                                </div>
+                            </div>
+                        </aside>
+
+                        {/* 메인 컨텐츠 */}
+                        <main className="ml-64 mt-16 p-8 min-h-screen">
+                            <h1 className="text-2xl font-semibold text-black mb-8">ProjectS에 오신 것을 환영합니다!</h1>
+
+                            {/* 위젯 광고 */}
+                            <div className="w-full max-w-4xl rounded-2xl p-6 mb-10 shadow-lg flex items-center gap-6 cursor-pointer hover:-translate-y-1 transition-transform relative overflow-hidden"
+                                 style={{background: 'linear-gradient(135deg, #a8b5ff 0%, #c8a8ff 100%)'}}
+                                 onClick={() => {
+                                     if (widgetItems[currentWidget].action) {
+                                         widgetItems[currentWidget].action();
+                                     }
+                                 }}>
+                                
+                                <div 
+                                    key={`icon-${currentWidget}`}
+                                    className="w-16 h-16 bg-white rounded-xl flex items-center justify-center flex-shrink-0 animate-slide-up text-2xl"
+                                    style={{boxShadow: '0 8px 25px rgba(0, 0, 0, 0.15)'}}
+                                >
+                                    {widgetItems[currentWidget].icon}
+                                </div>
+                                
+                                <div className="flex-1 relative z-10">
+                                    <div className="text-white text-lg font-semibold mb-3">
+                                        지능형 협업 시스템
+                                    </div>
+                                    
+                                    <div 
+                                        key={`text-${currentWidget}`}
+                                        className="animate-slide-up text-white text-opacity-90 text-sm"
+                                    >
+                                        {widgetItems[currentWidget].title}
+                                    </div>
+                                </div>
+                                
+                                <div className="flex gap-3 flex-shrink-0 relative z-10">
+                                    <button className="px-4 py-2 bg-purple-600 text-white rounded-lg hover:bg-purple-700 transition-colors">
+                                        시작하기
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* 상단 아이콘 섹션 */}
+                            <div className="flex gap-10 my-8 flex-wrap">
+                                <div className="flex flex-col items-center cursor-pointer hover:-translate-y-1 transition-transform" onClick={() => setCurrentView('create')}>
+                                    <div className="w-14 h-14 bg-white rounded-lg flex items-center justify-center mb-3 shadow-lg hover:shadow-xl transition-shadow text-2xl">
+                                        📊
+                                    </div>
+                                    <div className="text-sm text-black font-medium">새 프로젝트</div>
+                                </div>
+                                
+                                <div className="flex flex-col items-center cursor-pointer hover:-translate-y-1 transition-transform" onClick={() => setCurrentView('meeting')}>
+                                    <div className="w-14 h-14 bg-white rounded-lg flex items-center justify-center mb-3 shadow-lg hover:shadow-xl transition-shadow text-2xl">
+                                        📹
+                                    </div>
+                                    <div className="text-sm text-black font-medium">화상회의</div>
+                                </div>
+                                
+                                <div className="flex flex-col items-center cursor-pointer hover:-translate-y-1 transition-transform" onClick={() => setCurrentView('aiSummary')}>
+                                    <div className="w-14 h-14 bg-white rounded-lg flex items-center justify-center mb-3 shadow-lg hover:shadow-xl transition-shadow text-2xl">
+                                        🤖
+                                    </div>
+                                    <div className="text-sm text-black font-medium">AI 회의요약</div>
+                                </div>
+                                
+                                <div className="flex flex-col items-center cursor-pointer hover:-translate-y-1 transition-transform" onClick={() => setCurrentView('chat')}>
+                                    <div className="w-14 h-14 bg-white rounded-lg flex items-center justify-center mb-3 shadow-lg hover:shadow-xl transition-shadow text-2xl">
+                                        💬
+                                    </div>
+                                    <div className="text-sm text-black font-medium">실시간 채팅</div>
+                                </div>
+                            </div>
+
+                            {/* 프로젝트 목록 위젯 */}
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 mt-10">
+                                <div className="bg-white rounded-lg p-6 shadow-lg min-h-80 hover:-translate-y-1 transition-transform">
+                                    <div className="flex items-center justify-between mb-6">
+                                        <span className="text-lg font-semibold text-black">내 프로젝트</span>
+                                        <span className="text-sm text-gray-500">총 {projects.length}개</span>
+                                    </div>
+                                    
+                                    <div className="mt-5">
+                                        <div className="flex items-center gap-4 py-4 cursor-pointer hover:bg-purple-50 hover:px-3 rounded transition-all" onClick={() => setCurrentView('create')}>
+                                            <div className="w-6 h-6 border border-dashed border-black bg-transparent rounded flex items-center justify-center text-black">
+                                                +
+                                            </div>
+                                            <span className="text-sm text-black">새 프로젝트</span>
+                                        </div>
+                                        
+                                        {projects.map(project => (
+                                            <div key={project.id} className="flex items-center gap-4 py-4 border-b border-gray-100 cursor-pointer hover:bg-purple-50 hover:px-3 rounded transition-all">
+                                                <div className="w-6 h-6 bg-purple-600 rounded flex items-center justify-center text-white font-bold text-xs">
+                                                    📂
+                                                </div>
+                                                <span className="text-sm text-black">{project.name}</span>
+                                                <span className="text-xs text-gray-500 ml-auto">{project.status}</span>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+
+                                {/* 최근 활동 위젯 */}
+                                <div className="bg-white rounded-lg p-6 shadow-lg min-h-80 hover:-translate-y-1 transition-transform">
+                                    <div className="flex items-center justify-between mb-6">
+                                        <span className="text-lg font-semibold text-black">최근 활동</span>
+                                        <span className="text-sm text-gray-500">실시간</span>
+                                    </div>
+                                    
+                                    <div className="mt-8">
+                                        <div className="flex gap-4 py-4 items-start">
+                                            <div className="w-10 h-10 bg-blue-500 rounded-lg flex items-center justify-center text-white font-semibold flex-shrink-0">
+                                                🚀
+                                            </div>
+                                            <div className="flex-1">
+                                                <div className="flex gap-3 mb-1">
+                                                    <span className="text-sm text-black font-semibold">시스템</span>
+                                                    <span className="text-sm text-gray-500">방금 전</span>
+                                                </div>
+                                                <div className="text-sm text-gray-500 leading-5">
+                                                    ProjectS 지능형 프로젝트 관리 시스템이 시작되었습니다.
+                                                </div>
+                                            </div>
+                                        </div>
+                                        
+                                        {projects.length > 0 && projects.slice(0, 3).map(project => (
+                                            <div key={`activity-${project.id}`} className="flex gap-4 py-4 items-start">
+                                                <div className="w-10 h-10 bg-green-500 rounded-lg flex items-center justify-center text-white font-semibold flex-shrink-0">
+                                                    ✅
+                                                </div>
+                                                <div className="flex-1">
+                                                    <div className="flex gap-3 mb-1">
+                                                        <span className="text-sm text-black font-semibold">프로젝트</span>
+                                                        <span className="text-sm text-gray-500">생성됨</span>
+                                                    </div>
+                                                    <div className="text-sm text-gray-500 leading-5">
+                                                        "{project.name}" 프로젝트가 생성되었습니다.
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </div>
+                        </main>
+                    </div>
+                );
+            }
+
+            // 프로젝트 생성 화면
+            if (currentView === 'create') {
+                return (
+                    <div className="bg-gradient-to-br from-purple-100 to-blue-100 min-h-screen p-8">
+                        <div className="text-center mb-16">
+                            <div className="flex justify-center mb-8">
+                                <div className="w-16 h-16 bg-orange-400 rounded-xl transform rotate-45"></div>
+                            </div>
+                            <h1 className="text-4xl font-bold text-gray-800 mb-4">프로젝트 만들기</h1>
+                            <p className="text-gray-600">새로운 프로젝트를 시작해보세요</p>
+                        </div>
+
+                        <div className="max-w-md mx-auto bg-white rounded-2xl p-8 shadow-xl">
+                            <div className="mb-6">
+                                <input
+                                    type="text"
+                                    placeholder="프로젝트 이름을 입력하세요"
+                                    className="w-full p-3 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
+                                    value={newProject.title}
+                                    onChange={(e) => setNewProject({...newProject, title: e.target.value})}
+                                />
+                            </div>
+
+                            <div className="mb-6">
+                                <label className="block text-sm font-medium text-gray-700 mb-3">카테고리</label>
+                                <select 
+                                    className="w-full p-3 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
+                                    value={newProject.category}
+                                    onChange={(e) => setNewProject({...newProject, category: e.target.value})}
+                                >
+                                    <option value="피드">피드</option>
+                                    <option value="업무">업무</option>
+                                    <option value="개발">개발</option>
+                                    <option value="마케팅">마케팅</option>
+                                </select>
+                            </div>
+
+                            <div className="flex gap-3">
+                                <button 
+                                    className="flex-1 bg-gray-600 text-white py-3 rounded-lg hover:bg-gray-700"
+                                    onClick={() => setCurrentView('dashboard')}
+                                >
+                                    취소
+                                </button>
+                                <button 
+                                    className="flex-1 bg-blue-600 text-white py-3 rounded-lg hover:bg-blue-700"
+                                    onClick={handleProjectSubmit}
+                                >
+                                    프로젝트 생성
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            // 화상회의 화면
+            if (currentView === 'meeting') {
+                return (
+                    <div className="min-h-screen bg-gray-900 text-white">
+                        <div className="p-6">
+                            <div className="flex items-center justify-between mb-6">
+                                <h1 className="text-2xl font-bold">화상회의</h1>
+                                <div className="flex gap-3">
+                                    {isInCall && (
+                                        <button 
+                                            className="px-4 py-2 bg-red-600 rounded-lg hover:bg-red-700"
+                                            onClick={endVideoCall}
+                                        >
+                                            통화 종료
+                                        </button>
+                                    )}
+                                    <button 
+                                        className="px-4 py-2 bg-gray-600 rounded-lg hover:bg-gray-700"
+                                        onClick={() => setCurrentView('dashboard')}
+                                    >
+                                        대시보드로 돌아가기
+                                    </button>
+                                </div>
+                            </div>
+                            
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                                {/* 내 카메라 */}
+                                <div className="bg-gray-800 rounded-lg p-6 aspect-video flex items-center justify-center relative">
+                                    {localStream ? (
+                                        <video 
+                                            ref={(video) => {
+                                                if (video && localStream) {
+                                                    video.srcObject = localStream;
+                                                }
+                                            }}
+                                            autoPlay
+                                            muted
+                                            playsInline
+                                            className="w-full h-full object-cover rounded-lg"
+                                        />
+                                    ) : (
+                                        <div className="text-center">
+                                            <Video className="w-16 h-16 mx-auto mb-4 text-gray-400" />
+                                            <p className="text-gray-400">내 카메라</p>
+                                        </div>
+                                    )}
+                                    <div className="absolute bottom-3 left-3 bg-black bg-opacity-50 px-2 py-1 rounded text-sm">
+                                        나
+                                    </div>
+                                </div>
+                                
+                                {/* 상대방 카메라 */}
+                                <div className="bg-gray-800 rounded-lg p-6 aspect-video flex items-center justify-center relative">
+                                    {remoteStream ? (
+                                        <video 
+                                            ref={(video) => {
+                                                if (video && remoteStream) {
+                                                    video.srcObject = remoteStream;
+                                                }
+                                            }}
+                                            autoPlay
+                                            playsInline
+                                            className="w-full h-full object-cover rounded-lg"
+                                        />
+                                    ) : (
+                                        <div className="text-center">
+                                            <Video className="w-16 h-16 mx-auto mb-4 text-gray-400" />
+                                            <p className="text-gray-400">상대방 대기 중...</p>
+                                        </div>
+                                    )}
+                                    <div className="absolute bottom-3 left-3 bg-black bg-opacity-50 px-2 py-1 rounded text-sm">
+                                        상대방
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            {/* 컨트롤 버튼 */}
+                            <div className="flex justify-center gap-4 mb-6">
+                                {!isInCall ? (
+                                    <button 
+                                        className="px-6 py-3 bg-green-600 rounded-lg hover:bg-green-700 flex items-center gap-2"
+                                        onClick={startVideoCall}
+                                    >
+                                        <Video className="w-5 h-5" />
+                                        통화 시작
+                                    </button>
+                                ) : (
+                                    <>
+                                        <button 
+                                            className={`p-4 rounded-full ${!isAudioEnabled ? 'bg-red-600 hover:bg-red-700' : 'bg-gray-600 hover:bg-gray-700'}`}
+                                            onClick={toggleAudio}
+                                            title={isAudioEnabled ? '마이크 끄기' : '마이크 켜기'}
+                                        >
+                                            <Mic className="w-6 h-6" />
+                                        </button>
+                                        <button 
+                                            className={`p-4 rounded-full ${!isVideoEnabled ? 'bg-red-600 hover:bg-red-700' : 'bg-blue-600 hover:bg-blue-700'}`}
+                                            onClick={toggleVideo}
+                                            title={isVideoEnabled ? '카메라 끄기' : '카메라 켜기'}
+                                        >
+                                            <Video className="w-6 h-6" />
+                                        </button>
+                                        <button 
+                                            className="p-4 bg-green-600 rounded-full hover:bg-green-700"
+                                            onClick={() => setCurrentView('aiSummary')}
+                                            title="AI 회의요약으로 이동"
+                                        >
+                                            🤖
+                                        </button>
+                                    </>
+                                )}
+                            </div>
+                            
+                            {/* 회의 정보 */}
+                            <div className="bg-gray-800 rounded-lg p-6">
+                                <h3 className="text-lg font-semibold mb-4">회의 정보</h3>
+                                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+                                    <div>
+                                        <p className="text-gray-400">연결 상태</p>
+                                        <p className={isInCall ? 'text-green-400' : 'text-gray-300'}>
+                                            {isInCall ? '통화 중' : '대기 중'}
+                                        </p>
+                                    </div>
+                                    <div>
+                                        <p className="text-gray-400">방 ID</p>
+                                        <p className="text-gray-300">{roomId}</p>
+                                    </div>
+                                    <div>
+                                        <p className="text-gray-400">기술 스택</p>
+                                        <p className="text-gray-300">WebRTC + Socket.IO</p>
+                                    </div>
+                                </div>
+                                
+                                {isInCall && (
+                                    <div className="mt-4 p-3 bg-green-900 bg-opacity-30 border border-green-600 rounded">
+                                        <p className="text-green-400 text-sm">
+                                            ✅ 실시간 WebRTC 화상회의가 활성화되었습니다.
+                                        </p>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            // AI 회의요약 화면
+            if (currentView === 'aiSummary') {
+                return (
+                    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-purple-50 p-6">
+                        <div className="max-w-4xl mx-auto">
+                            <div className="flex items-center justify-between mb-6">
+                                <h1 className="text-2xl font-bold text-gray-800">AI 회의요약</h1>
+                                <button 
+                                    className="px-4 py-2 bg-gray-600 text-white rounded-lg hover:bg-gray-700"
+                                    onClick={() => setCurrentView('dashboard')}
+                                >
+                                    대시보드로 돌아가기
+                                </button>
+                            </div>
+                            
+                            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                                <div className="bg-white rounded-lg shadow-lg p-6">
+                                    <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
+                                        <Mic className="w-5 h-5" />
+                                        음성 인식
+                                    </h3>
+                                    <div className="bg-gray-50 rounded-lg p-4 min-h-32">
+                                        <p className="text-gray-600">음성 인식 결과가 여기에 표시됩니다...</p>
+                                    </div>
+                                    <button className="w-full mt-4 bg-red-500 text-white py-3 rounded-lg hover:bg-red-600 flex items-center justify-center gap-2">
+                                        <Mic className="w-5 h-5" />
+                                        녹음 시작
+                                    </button>
+                                </div>
+                                
+                                <div className="bg-white rounded-lg shadow-lg p-6">
+                                    <h3 className="text-lg font-semibold mb-4">🤖 AI 요약</h3>
+                                    <div className="bg-gray-50 rounded-lg p-4 min-h-32">
+                                        <p className="text-gray-600">AI가 생성한 회의 요약이 여기에 표시됩니다...</p>
+                                    </div>
+                                    <button className="w-full mt-4 bg-blue-500 text-white py-3 rounded-lg hover:bg-blue-600">
+                                        요약 생성
+                                    </button>
+                                </div>
+                            </div>
+                            
+                            <div className="mt-6 bg-white rounded-lg shadow-lg p-6">
+                                <h3 className="text-lg font-semibold mb-4">📋 추출된 업무</h3>
+                                <div className="space-y-3">
+                                    <div className="border border-gray-200 rounded-lg p-4">
+                                        <h4 className="font-medium">샘플 업무 1</h4>
+                                        <p className="text-gray-600 text-sm mt-1">회의에서 추출된 업무가 자동으로 프로젝트에 추가됩니다.</p>
+                                        <div className="flex gap-2 mt-3">
+                                            <span className="px-2 py-1 bg-blue-100 text-blue-800 text-xs rounded">높음</span>
+                                            <span className="px-2 py-1 bg-gray-100 text-gray-800 text-xs rounded">마감: 내일</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <button className="w-full mt-4 bg-green-500 text-white py-3 rounded-lg hover:bg-green-600">
+                                    프로젝트에 업무 추가
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            // 채팅 화면
+            if (currentView === 'chat') {
+                return (
+                    <div className="min-h-screen bg-gray-100">
+                        <div className="flex h-screen">
+                            <div className="w-1/3 bg-white border-r">
+                                <div className="p-4 border-b">
+                                    <h2 className="text-lg font-semibold">채팅방</h2>
+                                    <button 
+                                        className="mt-2 text-sm text-blue-600 hover:text-blue-800"
+                                        onClick={() => setCurrentView('dashboard')}
+                                    >
+                                        ← 대시보드로 돌아가기
+                                    </button>
+                                </div>
+                                <div className="p-4">
+                                    <div className="space-y-3">
+                                        <div className="p-3 bg-blue-50 rounded-lg cursor-pointer hover:bg-blue-100">
+                                            <div className="font-medium">전체 채팅</div>
+                                            <div className="text-sm text-gray-500">팀 전체 대화방</div>
+                                        </div>
+                                        <div className="p-3 bg-gray-50 rounded-lg cursor-pointer hover:bg-gray-100">
+                                            <div className="font-medium">프로젝트 논의</div>
+                                            <div className="text-sm text-gray-500">프로젝트 관련 대화</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            
+                            <div className="flex-1 flex flex-col">
+                                <div className="p-4 bg-white border-b">
+                                    <h3 className="font-semibold">전체 채팅</h3>
+                                </div>
+                                
+                                <div className="flex-1 p-4 overflow-y-auto">
+                                    <div className="space-y-4">
+                                        <div className="flex gap-3">
+                                            <div className="w-8 h-8 bg-blue-500 rounded-full flex items-center justify-center text-white text-sm">
+                                                S
+                                            </div>
+                                            <div>
+                                                <div className="text-sm font-medium">시스템</div>
+                                                <div className="bg-gray-200 rounded-lg p-3 max-w-md">
+                                                    ProjectS 채팅방에 오신 것을 환영합니다!
+                                                </div>
+                                                <div className="text-xs text-gray-500 mt-1">방금 전</div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+                                
+                                <div className="p-4 bg-white border-t">
+                                    <div className="flex gap-2">
+                                        <input 
+                                            type="text" 
+                                            placeholder="메시지를 입력하세요..."
+                                            className="flex-1 p-3 border border-gray-300 rounded-lg focus:outline-none focus:border-blue-500"
+                                        />
+                                        <button className="px-6 py-3 bg-blue-500 text-white rounded-lg hover:bg-blue-600 flex items-center gap-2">
+                                            <MessageSquare className="w-4 h-4" />
+                                            전송
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            return <div>로딩 중...</div>;
+        };
+
+        ReactDOM.render(<ProjectManagementSystem />, document.getElementById('root'));
+    </script>
+</body>
+</html>

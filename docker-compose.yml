@@ -1,0 +1,103 @@
+version: '3.8'
+
+services:
+  # PostgreSQL 데이터베이스
+  postgres:
+    image: postgres:15
+    container_name: projects_db
+    environment:
+      POSTGRES_DB: projects_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/init.sql:/docker-entrypoint-initdb.d/init.sql
+    networks:
+      - projects_network
+
+  # Redis (세션 & 캐시)
+  redis:
+    image: redis:7-alpine
+    container_name: projects_redis
+    ports:
+      - "6379:6379"
+    networks:
+      - projects_network
+
+  # Java Spring Boot 백엔드
+  backend:
+    build: ./backend
+    container_name: projects_backend
+    ports:
+      - "8080:8080"
+    environment:
+      - SPRING_PROFILES_ACTIVE=docker
+      - DB_HOST=postgres
+      - DB_PORT=5432
+      - DB_NAME=projects_db
+      - DB_USER=postgres
+      - DB_PASSWORD=password
+      - REDIS_HOST=redis
+      - REDIS_PORT=6379
+      - AI_SERVICE_URL=http://ai-service:8002
+      - REALTIME_SERVER_URL=http://realtime-server:3000
+    depends_on:
+      - postgres
+      - redis
+    networks:
+      - projects_network
+
+  # Node.js 실시간 서버 (WebRTC + Socket.io)
+  realtime-server:
+    build: ./realtime-server
+    container_name: projects_realtime
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - BACKEND_URL=http://backend:8080
+      - REDIS_URL=redis://redis:6379
+    depends_on:
+      - redis
+    networks:
+      - projects_network
+
+  # Python AI 서비스
+  ai-service:
+    build: ./ai-service
+    container_name: projects_ai
+    ports:
+      - "8002:8002"
+    environment:
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - BACKEND_URL=http://backend:8080
+    volumes:
+      - ./ai-service/models:/app/models
+    networks:
+      - projects_network
+
+  # React 프론트엔드 (Nginx)
+  frontend:
+    build: ./frontend
+    container_name: projects_frontend
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - REACT_APP_API_URL=http://localhost:8080
+      - REACT_APP_WS_URL=http://localhost:3000
+      - REACT_APP_AI_URL=http://localhost:8002
+    depends_on:
+      - backend
+      - realtime-server
+    networks:
+      - projects_network
+
+volumes:
+  postgres_data:
+
+networks:
+  projects_network:
+    driver: bridge

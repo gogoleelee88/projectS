@@ -1,0 +1,166 @@
+{
+    "folders": [
+        {
+            "name": "🏠 Root",
+            "path": "."
+        },
+        {
+            "name": "🔧 Backend (Java)",
+            "path": "./backend"
+        },
+        {
+            "name": "🌐 Frontend (React)",
+            "path": "./frontend"
+        },
+        {
+            "name": "⚡ Realtime Server (Node.js)",
+            "path": "./realtime-server"
+        },
+        {
+            "name": "🤖 AI Service (Python)",
+            "path": "./ai-service"
+        },
+        {
+            "name": "🗄️ Database",
+            "path": "./database"
+        }
+    ],
+    "settings": {
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+            "source.organizeImports": "explicit"
+        },
+        "files.exclude": {
+            "**/node_modules": true,
+            "**/target": true,
+            "**/.git": true,
+            "**/__pycache__": true,
+            "**/*.pyc": true,
+            "**/build": true,
+            "**/dist": true
+        },
+        "search.exclude": {
+            "**/node_modules": true,
+            "**/target": true,
+            "**/build": true,
+            "**/dist": true
+        },
+        "java.configuration.workspaceCacheLimit": 90,
+        "java.import.gradle.enabled": false,
+        "typescript.preferences.importModuleSpecifier": "relative",
+        "python.defaultInterpreterPath": "./ai-service/.venv/bin/python",
+        "java.configuration.updateBuildConfiguration": "interactive"
+    },
+    "extensions": {
+        "recommendations": [
+            "ms-vscode.vscode-java-pack",
+            "ms-vscode.vscode-typescript-next",
+            "bradlc.vscode-tailwindcss",
+            "ms-python.python",
+            "ms-vscode.vscode-docker",
+            "humao.rest-client",
+            "esbenp.prettier-vscode",
+            "dbaeumer.vscode-eslint"
+        ]
+    },
+    "launch": {
+        "version": "0.2.0",
+        "configurations": [
+            {
+                "name": "🔧 Backend Debug",
+                "type": "java",
+                "request": "launch",
+                "mainClass": "com.projects.ProjectsApplication",
+                "projectName": "backend"
+            },
+            {
+                "name": "🌐 Frontend Debug",
+                "type": "node",
+                "request": "launch",
+                "program": "${workspaceFolder}/frontend/node_modules/.bin/react-scripts",
+                "args": [
+                    "start"
+                ],
+                "cwd": "${workspaceFolder}/frontend",
+                "env": {
+                    "BROWSER": "none"
+                }
+            },
+            {
+                "name": "⚡ Realtime Server Debug",
+                "type": "node",
+                "request": "launch",
+                "program": "${workspaceFolder}/realtime-server/server.js",
+                "cwd": "${workspaceFolder}/realtime-server",
+                "env": {
+                    "NODE_ENV": "development"
+                }
+            },
+            {
+                "name": "🤖 AI Service Debug",
+                "type": "python",
+                "request": "launch",
+                "program": "${workspaceFolder}/ai-service/main.py",
+                "cwd": "${workspaceFolder}/ai-service",
+                "console": "integratedTerminal"
+            }
+        ]
+    },
+    "tasks": {
+        "version": "2.0.0",
+        "tasks": [
+            {
+                "label": "🚀 Start All Services",
+                "type": "shell",
+                "command": "docker-compose up -d",
+                "group": "build",
+                "presentation": {
+                    "echo": true,
+                    "reveal": "always",
+                    "focus": false,
+                    "panel": "shared"
+                }
+            },
+            {
+                "label": "🛑 Stop All Services",
+                "type": "shell",
+                "command": "docker-compose down",
+                "group": "build"
+            },
+            {
+                "label": "🔄 Restart Services",
+                "type": "shell",
+                "command": "docker-compose restart",
+                "group": "build"
+            },
+            {
+                "label": "📊 View Logs",
+                "type": "shell",
+                "command": "docker-compose logs -f",
+                "group": "build",
+                "presentation": {
+                    "reveal": "always",
+                    "panel": "new"
+                }
+            },
+            {
+                "label": "🔧 Backend Build",
+                "type": "shell",
+                "command": "./mvnw clean package -DskipTests",
+                "options": {
+                    "cwd": "${workspaceFolder}/backend"
+                },
+                "group": "build"
+            },
+            {
+                "label": "🌐 Frontend Build",
+                "type": "shell",
+                "command": "npm run build",
+                "options": {
+                    "cwd": "${workspaceFolder}/frontend"
+                },
+                "group": "build"
+            }
+        ]
+    }
+}
