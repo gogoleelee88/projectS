@@ -49,7 +49,8 @@
         "java.import.gradle.enabled": false,
         "typescript.preferences.importModuleSpecifier": "relative",
         "python.defaultInterpreterPath": "./ai-service/.venv/bin/python",
-        "java.configuration.updateBuildConfiguration": "interactive"
+        "java.configuration.updateBuildConfiguration": "interactive",
+        "java.compile.nullAnalysis.mode": "automatic"
     },
     "extensions": {
         "recommendations": [

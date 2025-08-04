@@ -1,5 +1,6 @@
 package com.projects.controller;
 
+import com.projects.dto.project.CreateProjectRequest;
 import com.projects.dto.project.ProjectResponse;
 import com.projects.service.ProjectService;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,12 @@ public class ProjectController {
     @GetMapping("/{id}")
     public ResponseEntity<ProjectResponse> getProject(@PathVariable Long id) {
         ProjectResponse project = projectService.getProjectById(id);
+        return ResponseEntity.ok(project);
+    }
+    
+    @PostMapping
+    public ResponseEntity<ProjectResponse> createProject(@RequestBody CreateProjectRequest request) {
+        ProjectResponse project = projectService.createProject(request);
         return ResponseEntity.ok(project);
     }
 }
